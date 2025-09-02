@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simple Market Tracker – Gold, US500, NAS100</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #e5e7eb; margin: 0; padding: 0; }
+    header { padding: 20px; text-align: center; }
+    h1 { margin: 0; }
+    .container { padding: 20px; max-width: 900px; margin: auto; }
+    .card { background: #111827; padding: 16px; border-radius: 10px; margin-bottom: 16px; }
+    .title { font-size: 18px; margin-bottom: 8px; }
+    .day { font-size: 14px; margin: 4px 0; }
+    .error { color: #ef4444; }
+    input, button { padding: 8px; margin: 5px; border-radius: 6px; border: none; }
+    input { width: 250px; }
+    button { background: #22d3ee; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Simple Market Tracker</h1>
+    <p>Tracks Gold, US500, and NAS100 (using proxies GLD, SPY, QQQ)</p>
+    <input id="key" type="text" placeholder="Enter Alpha Vantage API key" />
+    <button id="saveKey">Save Key</button>
+    <button id="refresh">Refresh Now</button>
+    <p style="font-size:12px;color:#94a3b8;">Get free API key from <a href="https://www.alphavantage.co/support/#api-key" target="_blank" style="color:#67e8f9;">Alpha Vantage</a></p>
+  </header>
+
+  <main class="container">
+    <div id="cards"></div>
+  </main>
+
+  <script>
+    const PROXIES = {
+      GOLD: { symbol: 'GLD', name: 'Gold (via GLD ETF)' },
+      US500: { symbol: 'SPY', name: 'US500 (via SPY ETF)' },
+      NAS100: { symbol: 'QQQ', name: 'NAS100 (via QQQ ETF)' },
+    };
+
+    const state = { apiKey: localStorage.getItem('av_key') || '', data: {} };
+
+    const cardsEl = document.getElementById('cards');
+    const keyInput = document.getElementById('key');
+    const saveKeyBtn = document.getElementById('saveKey');
+    const refreshBtn = document.getElementById('refresh');
+
+    keyInput.value = state.apiKey;
+
+    saveKeyBtn.addEventListener('click', () => {
+      state.apiKey = keyInput.value.trim();
+      localStorage.setItem('av_key', state.apiKey);
+      alert('API key saved');
+    });
+
+    refreshBtn.addEventListener('click', () => {
+      if (!state.apiKey) return alert('Please enter your Alpha Vantage API key first');
+      loadAll();
+    });
+
+    async function fetchWeekly(symbol) {
+      const url = new URL('https://www.alphavantage.co/query');
+      url.searchParams.set('function', 'TIME_SERIES_DAILY');
+      url.searchParams.set('symbol', symbol);
+      url.searchParams.set('apikey', state.apiKey);
+
+      const r = await fetch(url.toString());
+      const json = await r.json();
+
+      if (json['Note']) throw new Error('Rate limit reached. Try again later.');
+      if (json['Error Message']) throw new Error('Invalid symbol or API key.');
+      if (!json['Time Series (Daily)']) throw new Error('Unexpected response.');
+
+      const series = json['Time Series (Daily)'];
+      const dates = Object.keys(series).sort((a,b) => new Date(b) - new Date(a));
+
+      // take last 5 trading days (Mon-Fri)
+      const weekData = dates.slice(0,5).map(date => {
+        const bar = series[date];
+        return {
+          date,
+          open: parseFloat(bar['1. open']),
+          close: parseFloat(bar['4. close'])
+        };
+      });
+      return weekData;
+    }
+
+    function renderCard(key, weekData, error) {
+      let html = `<div class='card'><div class='title'>${PROXIES[key].name} (${PROXIES[key].symbol})</div>`;
+      if (error) {
+        html += `<div class='error'>${error}</div>`;
+      } else {
+        weekData.forEach(d => {
+          html += `<div class='day'>${d.date}: Open ${d.open.toFixed(2)} | Close ${d.close.toFixed(2)}</div>`;
+        });
+      }
+      html += `</div>`;
+      return html;
+    }
+
+    async function loadAll() {
+      cardsEl.innerHTML = '';
+      for (const key of Object.keys(PROXIES)) {
+        try {
+          const data = await fetchWeekly(PROXIES[key].symbol);
+          cardsEl.innerHTML += renderCard(key, data);
+        } catch (e) {
+          cardsEl.innerHTML += renderCard(key, null, e.message);
+        }
+      }
+    }
+
+    if (state.apiKey) loadAll();
+  </script>
+</body>
+</html>
